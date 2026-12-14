@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+	<channel>
+		<title>Sched_ext on Alessio Greggi&#39;s Blog</title>
+		<link>http://localhost:1313/tags/sched_ext/</link>
+		<description>Recent content in Sched_ext on Alessio Greggi&#39;s Blog</description>
+		<generator>Hugo</generator>
+		<language>en</language>
+		
+		
+		
+		
+			<lastBuildDate>Sun, 13 Dec 2026 10:00:00 +0100</lastBuildDate>
+		
+			<atom:link href="http://localhost:1313/tags/sched_ext/index.xml" rel="self" type="application/rss+xml" />
+			<item>
+				<title>Per-container CPU scheduling with sched_ext sub-schedulers</title>
+				<link>http://localhost:1313/posts/a-scheduler-per-container/</link>
+				<pubDate>Sun, 13 Dec 2026 10:00:00 +0100</pubDate>
+				<guid>http://localhost:1313/posts/a-scheduler-per-container/</guid>
+				<description>&lt;p&gt;A few weeks ago I was scrolling through Phoronix and found an article titled &lt;a href=&#34;https://www.phoronix.com/news/cgroup-sub-scheduler-sched-ext&#34;  class=&#34;external-link&#34; target=&#34;_blank&#34; rel=&#34;noopener&#34;&gt;&lt;em&gt;&amp;ldquo;Sub-Scheduler Support Could Be One Of The Most Exciting Features To Come For Linux 7.1&amp;rdquo;&lt;/em&gt;&lt;/a&gt;. One sentence, taken from the patchset written by Tejun Heo, stuck with me:&lt;/p&gt;&#xA;&lt;blockquote&gt;&#xA;&lt;p&gt;Each application domain runs its own BPF scheduler tailored to its needs, while a parent scheduler dynamically controls CPU allocation to children.&lt;/p&gt;&#xA;&lt;/blockquote&gt;&#xA;&lt;p&gt;If you work with containers, the words &lt;em&gt;cgroup&lt;/em&gt; and &lt;em&gt;application domain&lt;/em&gt; should ring a bell. A container is, among other things, a process tree placed inside a cgroup. If a BPF scheduler can be attached to a cgroup, then a container can, in principle, have its own CPU scheduler.&lt;/p&gt;</description>
+			</item>
+	</channel>
+</rss>

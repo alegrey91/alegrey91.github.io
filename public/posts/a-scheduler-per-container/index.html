@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head><script src="/livereload.js?mindelay=10&amp;v=2&amp;port=1313&amp;path=livereload" data-no-instant defer></script>
+  <title>
+  Per-container CPU scheduling with sched_ext sub-schedulers · Alessio Greggi&#39;s Blog
+</title>
+  <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="light dark">
+
+
+
+
+<meta name="author" content="Alessio Greggi">
+<meta name="description" content="How cgroup sub-schedulers in sched_ext let each container run its own BPF CPU scheduler, and what we changed in Podman and crun to make it work.">
+<meta name="keywords" content="blog,developer,personal">
+
+
+
+	<meta name="twitter:card" content="summary">
+	<meta name="twitter:title" content="Per-container CPU scheduling with sched_ext sub-schedulers">
+	<meta name="twitter:description" content="How cgroup sub-schedulers in sched_ext let each container run its own BPF CPU scheduler, and what we changed in Podman and crun to make it work.">
+
+<meta property="og:url" content="http://localhost:1313/posts/a-scheduler-per-container/">
+	<meta property="og:site_name" content="Alessio Greggi&#39;s Blog">
+	<meta property="og:title" content="Per-container CPU scheduling with sched_ext sub-schedulers">
+	<meta property="og:description" content="How cgroup sub-schedulers in sched_ext let each container run its own BPF CPU scheduler, and what we changed in Podman and crun to make it work.">
+	<meta property="og:locale" content="en">
+	<meta property="og:type" content="article">
+		<meta property="article:section" content="posts">
+		<meta property="article:published_time" content="2026-12-13T10:00:00+01:00">
+		<meta property="article:modified_time" content="2026-12-13T10:00:00+01:00">
+		<meta property="article:tag" content="Ebpf">
+		<meta property="article:tag" content="Sched_ext">
+		<meta property="article:tag" content="Podman">
+		<meta property="article:tag" content="Crun">
+		<meta property="article:tag" content="Cgroups">
+		<meta property="article:tag" content="Linux">
+
+
+
+
+<link rel="canonical" href="http://localhost:1313/posts/a-scheduler-per-container/">
+
+
+<link rel="preload" href="/fonts/fa-brands-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/fa-regular-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/fa-solid-900.woff2" as="font" type="font/woff2" crossorigin>
+
+
+  
+  
+  <link rel="stylesheet" href="/css/coder.css" media="screen">
+
+
+
+
+
+
+  
+    
+    
+    <link rel="stylesheet" href="/css/coder-dark.css" media="screen">
+  
+
+
+
+ 
+
+
+
+
+<link rel="icon" type="image/svg+xml" href="/img/favicon.svg" sizes="any">
+<link rel="icon" type="image/png" href="/img/favicon-32x32.png" sizes="32x32">
+<link rel="icon" type="image/png" href="/img/favicon-16x16.png" sizes="16x16">
+
+<link rel="apple-touch-icon" href="/images/apple-touch-icon.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/images/apple-touch-icon.png">
+
+<link rel="manifest" href="/site.webmanifest">
+<link rel="mask-icon" href="/images/safari-pinned-tab.svg" color="#5bbad5">
+
+
+
+
+
+
+
+
+
+</head>
+
+
+
+
+
+
+<body class="preload-transitions colorscheme-auto">
+  
+<div class="float-container">
+    <a id="dark-mode-toggle" class="colorscheme-toggle">
+        <i class="fa-solid fa-adjust fa-fw" aria-hidden="true"></i>
+    </a>
+</div>
+
+
+  <main class="wrapper">
+    <nav class="navigation">
+  <section class="container">
+    
+    <a class="navigation-title" href="http://localhost:1313/">
+      Alessio Greggi&#39;s Blog
+    </a>
+    
+    
+      <input type="checkbox" id="menu-toggle" />
+      <label class="menu-button float-right" for="menu-toggle">
+        <i class="fa-solid fa-bars fa-fw" aria-hidden="true"></i>
+      </label>
+      <ul class="navigation-list">
+        
+          
+            <li class="navigation-item">
+              <a class="navigation-link " href="/posts/">Blog</a>
+            </li>
+          
+            <li class="navigation-item">
+              <a class="navigation-link " href="/about/">About</a>
+            </li>
+          
+            <li class="navigation-item">
+              <a class="navigation-link " href="/talks/">Talks</a>
+            </li>
+          
+        
+        
+      </ul>
+    
+  </section>
+</nav>
+
+
+    <div class="content">
+      
+  <section class="container post">
+    <article>
+      <header>
+        <div class="post-title">
+          <h1 class="title">
+            <a class="title-link" href="http://localhost:1313/posts/a-scheduler-per-container/">
+              Per-container CPU scheduling with sched_ext sub-schedulers
+            </a>
+          </h1>
+        </div>
+        <div class="post-meta">
+          <div class="date">
+            <span class="posted-on">
+              <i class="fa-solid fa-calendar" aria-hidden="true"></i>
+              <time datetime="2026-12-13T10:00:00&#43;01:00">
+                December 13, 2026
+              </time>
+            </span>
+            <span class="reading-time">
+              <i class="fa-solid fa-clock" aria-hidden="true"></i>
+              14-minute read
+            </span>
+          </div>
+          <div class="authors">
+  <i class="fa-solid fa-user" aria-hidden="true"></i>
+    <a href="/authors/alessio-greggi/">Alessio Greggi</a></div>
+
+          <div class="categories">
+  <i class="fa-solid fa-folder" aria-hidden="true"></i>
+    <a href="/categories/linux/">Linux</a></div>
+
+          <div class="tags">
+  <i class="fa-solid fa-tag" aria-hidden="true"></i>
+    <span class="tag">
+      <a href="/tags/ebpf/">Ebpf</a>
+    </span>
+      <span class="separator">•</span>
+    <span class="tag">
+      <a href="/tags/sched_ext/">Sched_ext</a>
+    </span>
+      <span class="separator">•</span>
+    <span class="tag">
+      <a href="/tags/podman/">Podman</a>
+    </span>
+      <span class="separator">•</span>
+    <span class="tag">
+      <a href="/tags/crun/">Crun</a>
+    </span>
+      <span class="separator">•</span>
+    <span class="tag">
+      <a href="/tags/cgroups/">Cgroups</a>
+    </span>
+      <span class="separator">•</span>
+    <span class="tag">
+      <a href="/tags/linux/">Linux</a>
+    </span></div>
+
+        </div>
+      </header>
+
+      <div class="post-content">
+        
+        <p>A few weeks ago I was scrolling through Phoronix and found an article titled <a href="https://www.phoronix.com/news/cgroup-sub-scheduler-sched-ext"  class="external-link" target="_blank" rel="noopener"><em>&ldquo;Sub-Scheduler Support Could Be One Of The Most Exciting Features To Come For Linux 7.1&rdquo;</em></a>. One sentence, taken from the patchset written by Tejun Heo, stuck with me:</p>
+<blockquote>
+<p>Each application domain runs its own BPF scheduler tailored to its needs, while a parent scheduler dynamically controls CPU allocation to children.</p>
+</blockquote>
+<p>If you work with containers, the words <em>cgroup</em> and <em>application domain</em> should ring a bell. A container is, among other things, a process tree placed inside a cgroup. If a BPF scheduler can be attached to a cgroup, then a container can, in principle, have its own CPU scheduler.</p>
+<p>That idea became a small research project, which ended with a <a href="https://github.com/podman-container-tools/podman/pull/30426"  class="external-link" target="_blank" rel="noopener">PR on Podman</a> from me and a <a href="https://github.com/containers/crun/pull/2499"  class="external-link" target="_blank" rel="noopener">PR on crun</a> from my colleague Giuseppe Scrivano. This post explains what I learned, how the pieces fit together, and how to try it yourself.</p>
+<h2 id="how-i-got-here">
+  How I got here
+  <a class="heading-link" href="#how-i-got-here">
+    <i class="fa-solid fa-link" aria-hidden="true" title="Link to heading"></i>
+    <span class="sr-only">Link to heading</span>
+  </a>
+</h2>
+<p>I first heard about sched_ext from my friend and ex-colleague Alessio Biancalana, who works on <a href="https://schedkit.io/"  class="external-link" target="_blank" rel="noopener">schedkit</a>. Until then I thought of the Linux CPU scheduler as something fixed: you pick a kernel and you live with whatever CFS (now EEVDF) decides.</p>
+<p>sched_ext changes that. It is a scheduler class, merged in Linux 6.12, whose scheduling decisions are delegated to a BPF program loaded at runtime. You can write a scheduler, load it, watch how it behaves, and unload it, all without rebooting or patching the kernel. If the BPF scheduler misbehaves (for example it leaves a runnable task waiting too long), the kernel kicks it out and falls back to the default scheduler.</p>
+<p>Most of the schedulers you can use today live in the <a href="https://github.com/sched-ext/scx"  class="external-link" target="_blank" rel="noopener">sched-ext/scx</a> repository: <code>scx_lavd</code> (built with gaming and interactivity in mind), <code>scx_bpfland</code>, <code>scx_rusty</code>, <code>scx_layered</code>, <code>scx_flash</code> and many others. Each of them has a different idea of what &ldquo;good scheduling&rdquo; means.</p>
+<p>Until recently, though, there was one rule: <strong>only one sched_ext scheduler at a time</strong>, for the whole machine. The sub-scheduler work changes this.</p>
+<h2 id="parent-and-child-schedulers">
+  Parent and child schedulers
+  <a class="heading-link" href="#parent-and-child-schedulers">
+    <i class="fa-solid fa-link" aria-hidden="true" title="Link to heading"></i>
+    <span class="sr-only">Link to heading</span>
+  </a>
+</h2>
+<p>With cgroup sub-scheduler support, sched_ext schedulers form a tree that follows the cgroup tree:</p>
+<ul>
+<li>the <strong>root scheduler</strong> (the parent) is loaded for the whole machine, as before;</li>
+<li>a <strong>sub-scheduler</strong> (a child) is loaded and attached to a specific cgroup;</li>
+<li>every task belongs to exactly one scheduler: the one attached to its cgroup, or to the nearest ancestor that has one.</li>
+</ul>
+<pre tabindex="0"><code>/                      root scheduler (parent)
+│
+├── latency.slice      child A: schedules everything below
+│   └── container 1
+└── batch.slice        child B: schedules everything below
+    └── container 2
+</code></pre><p>The parent never schedules a child&rsquo;s tasks directly. Instead it controls <em>where</em> and <em>when</em> the child can run:</p>
+<ul>
+<li><strong>Where</strong>: the parent grants each child per-CPU permissions (to enqueue tasks on a CPU, to preempt tasks of other schedulers on it, and to set its frequency target). A child can only use the CPUs it has been granted, and it can pass them on to its own children, never more than it holds.</li>
+<li><strong>When</strong>: when a CPU needs something to run, the kernel asks the parent first. The parent either picks one of its own tasks or calls <code>scx_bpf_sub_dispatch()</code> to let a child pick one.</li>
+</ul>
+<p>The kernel provides the mechanism and leaves the policy to the parent. <code>scx_qmap</code>, for instance, splits the CPUs it holds among itself and its children in proportion to each cgroup&rsquo;s <code>cpu.weight</code>.</p>
+<p>Failures are contained too. Each scheduler has its own watchdog: if a child breaks, it is removed and its tasks go back to the parent. And when the cgroup a child is attached to disappears, the kernel shuts that child down.</p>
+<h3 id="the-two-new-hooks">
+  The two new hooks
+  <a class="heading-link" href="#the-two-new-hooks">
+    <i class="fa-solid fa-link" aria-hidden="true" title="Link to heading"></i>
+    <span class="sr-only">Link to heading</span>
+  </a>
+</h3>
+<p>Reading the sources of the kernel tree (more on that below), two names come up again and again:</p>
+<ul>
+<li><strong><code>sub_attach</code></strong> (and <code>sub_detach</code>): callbacks implemented by the <em>parent</em>. When a child loads, the kernel finds the nearest scheduler above the target cgroup and calls its <code>sub_attach</code>, which can accept or refuse the child. A parent without <code>sub_attach</code> simply cannot have children.</li>
+<li><strong><code>sub_cgroup_id</code></strong>: a field the child&rsquo;s loader sets <em>before</em> loading the scheduler. It holds the ID of the cgroup the child wants to attach to. A scheduler that doesn&rsquo;t set it tries to become the root scheduler, which fails if a root is already running.</li>
+</ul>
+<h3 id="which-schedulers-can-do-this-today">
+  Which schedulers can do this today?
+  <a class="heading-link" href="#which-schedulers-can-do-this-today">
+    <i class="fa-solid fa-link" aria-hidden="true" title="Link to heading"></i>
+    <span class="sr-only">Link to heading</span>
+  </a>
+</h3>
+<p>This is where the excitement meets reality. To find out what actually works, I cloned the stable kernel and built the sample schedulers that ship with it:</p>
+<div class="highlight"><pre tabindex="0" style="color:#e6edf3;background-color:#0d1117;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-bash" data-lang="bash"><span style="display:flex;"><span>git clone --depth <span style="color:#a5d6ff">1</span> --branch v7.3.4 <span style="color:#79c0ff">\
+</span></span></span><span style="display:flex;"><span>  https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git ~/src/linux-7.3.4
+</span></span><span style="display:flex;"><span>make -C ~/src/linux-7.3.4/tools/sched_ext
+</span></span></code></pre></div><p>Of the samples in <code>tools/sched_ext</code>, only <strong><code>scx_qmap</code></strong> implements both roles. Its own help text describes it as a demo that exists &ldquo;to exercise every sub-scheduling primitive&rdquo;. It can run as a parent (it implements <code>sub_attach</code>) and as a child (<code>-c PATH</code> attaches it to a cgroup). The others (<code>scx_simple</code>, <code>scx_central</code>, <code>scx_flatcg</code>, &hellip;) can only run as root schedulers.</p>
+<p>The production schedulers in <code>sched-ext/scx</code> don&rsquo;t support it yet either, but things are moving. In the <a href="https://github.com/sched-ext/scx/tree/main/scheds/experimental"  class="external-link" target="_blank" rel="noopener"><code>scheds/experimental</code></a> directory there are two interesting forks:</p>
+<ul>
+<li><a href="https://github.com/sched-ext/scx/tree/main/scheds/experimental/scx_mavd"  class="external-link" target="_blank" rel="noopener"><code>scx_mavd</code></a>, a fork of <code>scx_lavd</code> that can run as a <strong>child</strong> with <code>--cgroup PATH</code>;</li>
+<li><code>scx_nitosis</code>, a fork of <code>scx_mitosis</code> that can run as a <strong>parent</strong>.</li>
+</ul>
+<p>Both depend on sched_ext changes targeted at Linux 7.4, so the next kernel release should be the point where sub-scheduling stops being a <code>scx_qmap</code>-only demo and becomes something you can use with real schedulers. Importantly, the kernel itself doesn&rsquo;t require the parent and the child to be the same scheduler: nothing compares their names or code. Mixing different schedulers is the whole point of the design.</p>
+<p>For the rest of this post I&rsquo;ll use <code>scx_qmap</code> in both roles, since it&rsquo;s what works on 7.3.</p>
+<h2 id="where-podman-fits">
+  Where Podman fits
+  <a class="heading-link" href="#where-podman-fits">
+    <i class="fa-solid fa-link" aria-hidden="true" title="Link to heading"></i>
+    <span class="sr-only">Link to heading</span>
+  </a>
+</h2>
+<p>Here&rsquo;s the diagram I drew to keep the pieces straight:</p>
+<p><img src="/images/sched-ext/parent-child-scheds.png" alt="Parent and child sched_ext schedulers with Podman"></p>
+<p>Reading it from top to bottom:</p>
+<ol>
+<li>A <strong>root scheduler</strong> is already running on the host. I run it in <em>partial mode</em> (<code>scx_qmap -p</code>): only tasks whose scheduling policy is <code>SCHED_EXT</code> are handed to sched_ext, everything else stays on the default Linux scheduler. This is the safest setup on a machine you actually use, and it&rsquo;s the reason the next sections exist.</li>
+<li>A <strong>cgroup</strong> must exist <em>before</em> the child scheduler is loaded, because the child needs its ID. With systemd, the natural cgroup is a slice, <code>test.slice</code> in the example.</li>
+<li>The <strong>child scheduler</strong> is loaded with <code>sub_cgroup_id</code> pointing to that slice, and attaches to the root through <code>sub_attach</code>.</li>
+<li><strong>Podman</strong> runs the container with <code>--cgroup-parent=test.slice</code>, so the container&rsquo;s cgroup is created <em>below</em> the slice, inside the child&rsquo;s subtree.</li>
+<li>The container&rsquo;s <strong>process</strong> is now scheduled by the child scheduler.</li>
+</ol>
+<p>Podman already had the piece for step 4: <code>--cgroup-parent</code> has existed for years. What was missing is the link between the process and sched_ext.</p>
+<h3 id="the-missing-piece-the-scheduling-policy">
+  The missing piece: the scheduling policy
+  <a class="heading-link" href="#the-missing-piece-the-scheduling-policy">
+    <i class="fa-solid fa-link" aria-hidden="true" title="Link to heading"></i>
+    <span class="sr-only">Link to heading</span>
+  </a>
+</h3>
+<p>Since the root is in partial mode, a task only enters sched_ext if its scheduling policy is <code>SCHED_EXT</code>. Placing a container under the right slice isn&rsquo;t enough: its processes start with the default <code>SCHED_OTHER</code> policy and are ignored by sched_ext entirely.</p>
+<p>When I brought this up with Giuseppe, he suggested a quick test: set the policy by hand from inside the container.</p>
+<div class="highlight"><pre tabindex="0" style="color:#e6edf3;background-color:#0d1117;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-bash" data-lang="bash"><span style="display:flex;"><span>podman run -it --cgroup-parent<span style="color:#ff7b72;font-weight:bold">=</span>test.slice fedora chrt --ext bash
+</span></span></code></pre></div><p><code>chrt --ext</code> (only in recent util-linux releases: the 2.41 on my host does not have it yet) switches the process to <code>SCHED_EXT</code>. The shell and everything started from it inherit that policy. Once the process is <code>SCHED_EXT</code>, the kernel hands it to whichever sched_ext scheduler owns its cgroup. In our case, the child attached to <code>test.slice</code>.</p>
+<h3 id="checking-who-schedules-what">
+  Checking who schedules what
+  <a class="heading-link" href="#checking-who-schedules-what">
+    <i class="fa-solid fa-link" aria-hidden="true" title="Link to heading"></i>
+    <span class="sr-only">Link to heading</span>
+  </a>
+</h3>
+<p>How do you know it actually works? <code>/proc/&lt;pid&gt;/sched</code> tells you whether a task is on sched_ext (<code>ext.enabled</code>), but not <em>which</em> sched_ext scheduler owns it. To see that, we used <a href="https://github.com/osandov/drgn"  class="external-link" target="_blank" rel="noopener">drgn</a>, which lets you inspect live kernel data structures from Python:</p>
+<div class="highlight"><pre tabindex="0" style="color:#e6edf3;background-color:#0d1117;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-python" data-lang="python"><span style="display:flex;"><span><span style="color:#8b949e;font-style:italic">#!/usr/bin/env drgn</span>
+</span></span><span style="display:flex;"><span><span style="color:#ff7b72">from</span> <span style="color:#ff7b72">drgn.helpers.linux.pid</span> <span style="color:#ff7b72">import</span> for_each_task
+</span></span><span style="display:flex;"><span><span style="color:#ff7b72">from</span> <span style="color:#ff7b72">drgn.helpers.linux.cgroup</span> <span style="color:#ff7b72">import</span> cgroup_path
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>ext <span style="color:#ff7b72;font-weight:bold">=</span> prog[<span style="color:#a5d6ff">&#39;ext_sched_class&#39;</span>]<span style="color:#ff7b72;font-weight:bold">.</span>address_of_()
+</span></span><span style="display:flex;"><span><span style="color:#ff7b72">for</span> t <span style="color:#ff7b72;font-weight:bold">in</span> for_each_task(prog):
+</span></span><span style="display:flex;"><span>    <span style="color:#ff7b72">if</span> t<span style="color:#ff7b72;font-weight:bold">.</span>sched_class<span style="color:#ff7b72;font-weight:bold">.</span>value_() <span style="color:#ff7b72;font-weight:bold">!=</span> ext<span style="color:#ff7b72;font-weight:bold">.</span>value_():
+</span></span><span style="display:flex;"><span>        <span style="color:#ff7b72">continue</span>
+</span></span><span style="display:flex;"><span>    sch <span style="color:#ff7b72;font-weight:bold">=</span> t<span style="color:#ff7b72;font-weight:bold">.</span>scx<span style="color:#ff7b72;font-weight:bold">.</span>sched
+</span></span><span style="display:flex;"><span>    cg <span style="color:#ff7b72;font-weight:bold">=</span> sch<span style="color:#ff7b72;font-weight:bold">.</span>cgrp
+</span></span><span style="display:flex;"><span>    where <span style="color:#ff7b72;font-weight:bold">=</span> cgroup_path(cg)<span style="color:#ff7b72;font-weight:bold">.</span>decode() <span style="color:#ff7b72">if</span> cg <span style="color:#ff7b72">else</span> <span style="color:#a5d6ff">&#39;(root)&#39;</span>
+</span></span><span style="display:flex;"><span>    print(t<span style="color:#ff7b72;font-weight:bold">.</span>pid<span style="color:#ff7b72;font-weight:bold">.</span>value_(), t<span style="color:#ff7b72;font-weight:bold">.</span>comm<span style="color:#ff7b72;font-weight:bold">.</span>string_()<span style="color:#ff7b72;font-weight:bold">.</span>decode(),
+</span></span><span style="display:flex;"><span>          sch<span style="color:#ff7b72;font-weight:bold">.</span>ops<span style="color:#ff7b72;font-weight:bold">.</span>name<span style="color:#ff7b72;font-weight:bold">.</span>string_()<span style="color:#ff7b72;font-weight:bold">.</span>decode(), where)
+</span></span></code></pre></div><p>The script walks every task, keeps the ones whose scheduling class is <code>ext_sched_class</code>, and prints the PID, the command name, the name of the scheduler that owns the task (<code>t.scx.sched</code>) and the cgroup that scheduler is attached to (<code>(root)</code> for the root scheduler).</p>
+<p>Running it with <code>sudo drgn sched_class.drgn</code> while the container was up showed exactly what we hoped: the <code>bash</code> process inside the container (and its children) owned by the <code>qmap</code> instance attached to <code>test.slice</code>, and nothing else on the host on sched_ext at all, since the root was in partial mode. You&rsquo;ll see a real output of the script in the hands-on section below.</p>
+<p>Note that the cgroup column matters: every <code>scx_qmap</code> instance reports the same name, <code>qmap</code>. The cgroup is the only thing that tells two instances apart.</p>
+<h2 id="making-it-a-first-class-option">
+  Making it a first-class option
+  <a class="heading-link" href="#making-it-a-first-class-option">
+    <i class="fa-solid fa-link" aria-hidden="true" title="Link to heading"></i>
+    <span class="sr-only">Link to heading</span>
+  </a>
+</h2>
+<p><code>chrt</code> inside the container proved the idea, but it&rsquo;s a hack: the image needs util-linux, the entrypoint has to be wrapped, and the container&rsquo;s first process starts with the wrong policy.</p>
+<p>The OCI runtime spec already has the right place for this: <code>process.scheduler.policy</code>, which the runtime applies to the container&rsquo;s process before executing it. So the work was split in two:</p>
+<ul>
+<li><strong>crun</strong>: Giuseppe added support for <code>SCHED_EXT</code> as a valid value of <code>process.scheduler.policy</code> (<a href="https://github.com/containers/crun/pull/2499"  class="external-link" target="_blank" rel="noopener">containers/crun#2499</a>, already merged).</li>
+<li><strong>Podman</strong>: I added a <code>--sched-policy</code> option to <code>podman create</code> and <code>podman run</code> (<a href="https://github.com/podman-container-tools/podman/pull/30426"  class="external-link" target="_blank" rel="noopener">podman#30426</a>, under review). It accepts <code>other</code>, <code>batch</code>, <code>idle</code> and <code>ext</code>, writes the value to the OCI configuration, and reports it back in <code>podman inspect</code>:</li>
+</ul>
+<div class="highlight"><pre tabindex="0" style="color:#e6edf3;background-color:#0d1117;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-bash" data-lang="bash"><span style="display:flex;"><span>podman run --sched-policy<span style="color:#ff7b72;font-weight:bold">=</span>ext --cgroup-parent<span style="color:#ff7b72;font-weight:bold">=</span>test.slice IMAGE
+</span></span><span style="display:flex;"><span>podman inspect --format <span style="color:#a5d6ff">&#39;{{.HostConfig.SchedPolicy}}&#39;</span> CONTAINER
+</span></span></code></pre></div><p>The option only sets the policy: it doesn&rsquo;t choose or start a scheduler. That is the next thing I want to propose for Podman: when it runs in rootful mode, letting you launch your own scheduler for each workload, so that a single <code>podman run</code> starts a child scheduler on the container&rsquo;s cgroup and runs the container on it. Rootful mode matters here because loading a BPF scheduler requires privileges on the host.</p>
+<h2 id="trying-it-yourself-rootless">
+  Trying it yourself (rootless)
+  <a class="heading-link" href="#trying-it-yourself-rootless">
+    <i class="fa-solid fa-link" aria-hidden="true" title="Link to heading"></i>
+    <span class="sr-only">Link to heading</span>
+  </a>
+</h2>
+<p>This is the full sequence I used on a Fedora VM with Linux 7.3.4. Everything is rootless except loading the schedulers, which needs BPF privileges on the host.</p>
+<div class="highlight"><pre tabindex="0" style="color:#e6edf3;background-color:#0d1117;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-bash" data-lang="bash"><span style="display:flex;"><span><span style="color:#8b949e;font-style:italic"># Build the sample schedulers from the kernel tree</span>
+</span></span><span style="display:flex;"><span>sudo dnf install clang llvm bpftool libbpf-devel elfutils-libelf-devel make gcc openssl-devel
+</span></span><span style="display:flex;"><span>git clone --depth <span style="color:#a5d6ff">1</span> --branch v7.3.4 <span style="color:#79c0ff">\
+</span></span></span><span style="display:flex;"><span>  https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git ~/src/linux-7.3.4
+</span></span><span style="display:flex;"><span>make -C ~/src/linux-7.3.4/tools/sched_ext
+</span></span><span style="display:flex;"><span><span style="color:#79c0ff">QMAP</span><span style="color:#ff7b72;font-weight:bold">=</span>~/src/linux-7.3.4/tools/sched_ext/build/bin/scx_qmap
+</span></span><span style="display:flex;"><span><span style="color:#79c0ff">CG</span><span style="color:#ff7b72;font-weight:bold">=</span>/sys/fs/cgroup/user.slice/user-<span style="color:#ff7b72">$(</span>id -u<span style="color:#ff7b72">)</span>.slice/user@<span style="color:#ff7b72">$(</span>id -u<span style="color:#ff7b72">)</span>.service/test.slice
+</span></span></code></pre></div><p><strong>1. Start the root scheduler in partial mode</strong> (terminal 1):</p>
+<div class="highlight"><pre tabindex="0" style="color:#e6edf3;background-color:#0d1117;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-bash" data-lang="bash"><span style="display:flex;"><span>sudo <span style="color:#79c0ff">$QMAP</span> -p
+</span></span></code></pre></div><p><strong>2. Create the slice</strong> in your user&rsquo;s systemd tree. A slice only exists as a cgroup while something is in it, so I start a placeholder process to keep it alive. Think of it as a blueprint slice: containers will be placed next to it.</p>
+<div class="highlight"><pre tabindex="0" style="color:#e6edf3;background-color:#0d1117;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-bash" data-lang="bash"><span style="display:flex;"><span>systemd-run --user --unit<span style="color:#ff7b72;font-weight:bold">=</span>test-anchor --slice<span style="color:#ff7b72;font-weight:bold">=</span>test.slice sleep infinity
+</span></span><span style="display:flex;"><span>ls -d <span style="color:#79c0ff">$CG</span>
+</span></span></code></pre></div><p><strong>3. Attach the child scheduler</strong> to the slice (terminal 2), and check that it shows up in sysfs:</p>
+<div class="highlight"><pre tabindex="0" style="color:#e6edf3;background-color:#0d1117;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-bash" data-lang="bash"><span style="display:flex;"><span>sudo <span style="color:#79c0ff">$QMAP</span> -c <span style="color:#79c0ff">$CG</span>
+</span></span><span style="display:flex;"><span>cat /sys/kernel/sched_ext/root/sub/sub-<span style="color:#ff7b72">$(</span>stat -c %i <span style="color:#79c0ff">$CG</span><span style="color:#ff7b72">)</span>/ops
+</span></span></code></pre></div><p>The directory name is <code>sub-</code> followed by the cgroup ID, which on cgroup v2 is the inode number of the cgroup directory.</p>
+<p><strong>4. Run the container</strong> with the new option. This step needs a Podman built with the <code>--sched-policy</code> <a href="https://github.com/podman-container-tools/podman/pull/30426"  class="external-link" target="_blank" rel="noopener">patch</a> and a crun built with Giuseppe&rsquo;s <a href="https://github.com/containers/crun/pull/2499"  class="external-link" target="_blank" rel="noopener"><code>SCHED_EXT</code> support</a>. I built crun locally and pointed Podman to it with <code>--runtime</code>:</p>
+<div class="highlight"><pre tabindex="0" style="color:#e6edf3;background-color:#0d1117;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-bash" data-lang="bash"><span style="display:flex;"><span>podman run -it --rm --name app --runtime <span style="color:#79c0ff">$PWD</span>/test/crun <span style="color:#79c0ff">\
+</span></span></span><span style="display:flex;"><span>  --cgroup-parent<span style="color:#ff7b72;font-weight:bold">=</span>test.slice --sched-policy<span style="color:#ff7b72;font-weight:bold">=</span>ext <span style="color:#79c0ff">\
+</span></span></span><span style="display:flex;"><span>  alpine sh -c <span style="color:#a5d6ff">&#39;while :; do :; done&#39;</span>
+</span></span></code></pre></div><p>Rootless Podman resolves <code>test.slice</code> inside your user tree, so the short name is enough.</p>
+<p><strong>5. Verify</strong> from another terminal:</p>
+<div class="highlight"><pre tabindex="0" style="color:#e6edf3;background-color:#0d1117;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-bash" data-lang="bash"><span style="display:flex;"><span><span style="color:#79c0ff">PID</span><span style="color:#ff7b72;font-weight:bold">=</span><span style="color:#ff7b72">$(</span>podman inspect -f <span style="color:#a5d6ff">&#39;{{.State.Pid}}&#39;</span> app<span style="color:#ff7b72">)</span>
+</span></span><span style="display:flex;"><span>cat /proc/<span style="color:#79c0ff">$PID</span>/cgroup              <span style="color:#8b949e;font-style:italic"># .../user@UID.service/test.slice/libpod-&lt;id&gt;.scope</span>
+</span></span><span style="display:flex;"><span>grep ext.enabled /proc/<span style="color:#79c0ff">$PID</span>/sched  <span style="color:#8b949e;font-style:italic"># 1</span>
+</span></span></code></pre></div><p>The stats printed by the child in terminal 2 should start showing activity. Then run the drgn script and keep it refreshing:</p>
+<div class="highlight"><pre tabindex="0" style="color:#e6edf3;background-color:#0d1117;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-bash" data-lang="bash"><span style="display:flex;"><span>sudo watch drgn sched_class.drgn
+</span></span></code></pre></div><pre tabindex="0"><code>8310 sh qmap /user.slice/user-1000.slice/user@1000.service/test.slice
+</code></pre><p>The container&rsquo;s <code>sh</code> process is on sched_ext, owned by the <code>qmap</code> instance attached to <code>test.slice</code>, and it&rsquo;s the only task listed: the rest of the host stays on the default scheduler.</p>
+<p><strong>6. Tear down:</strong></p>
+<div class="highlight"><pre tabindex="0" style="color:#e6edf3;background-color:#0d1117;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-bash" data-lang="bash"><span style="display:flex;"><span><span style="color:#8b949e;font-style:italic"># Ctrl-C the container (--rm removes it), then terminal 2, then terminal 1</span>
+</span></span><span style="display:flex;"><span>systemctl --user stop test-anchor
+</span></span></code></pre></div><p>If you stop <code>test-anchor</code> first (or simply log out), the slice&rsquo;s cgroup goes away and the kernel shuts the child scheduler down on its own.</p>
+<h2 id="why-a-scheduler-per-workload">
+  Why a scheduler per workload?
+  <a class="heading-link" href="#why-a-scheduler-per-workload">
+    <i class="fa-solid fa-link" aria-hidden="true" title="Link to heading"></i>
+    <span class="sr-only">Link to heading</span>
+  </a>
+</h2>
+<p>So far this has been about plumbing. Why would anyone want it?</p>
+<p>The default Linux scheduler is a general-purpose compromise. It has to be decent for a laptop, a build server and a database host at the same time. On a machine that runs several containers with very different needs, that compromise is applied to all of them. Sub-schedulers let each workload get a policy designed for it, while the parent keeps the global picture (which CPUs, how much time) under control.</p>
+<p>A few examples of what this could look like with Podman:</p>
+<p><strong>A database with its own scheduler.</strong> A database like PostgreSQL has lots of short-lived, latency-sensitive work: a connection wakes up, runs a query for a few milliseconds, waits on I/O, wakes up again. A scheduler tuned for it could favour tasks that wake up often, keep backend workers on the same cores to preserve warm caches, and avoid preempting a process holding a lock. You&rsquo;d run:</p>
+<div class="highlight"><pre tabindex="0" style="color:#e6edf3;background-color:#0d1117;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-bash" data-lang="bash"><span style="display:flex;"><span>podman run -d --cgroup-parent<span style="color:#ff7b72;font-weight:bold">=</span>db.slice --sched-policy<span style="color:#ff7b72;font-weight:bold">=</span>ext postgres
+</span></span></code></pre></div><p>with a latency-oriented child attached to <code>db.slice</code>, and only the database pays for (and benefits from) those choices.</p>
+<p><strong>Batch jobs next to interactive services.</strong> CI builds, video transcoding or ML training care about throughput, not latency. A child scheduler for <code>batch.slice</code> can give them long time slices and pack them tightly, while the parent makes sure they never take the CPUs granted to the database. Today you&rsquo;d approximate this with <code>cpu.weight</code> and <code>cpuset</code>, but those only control <em>how much</em> CPU a container gets, not <em>how</em> its tasks are scheduled on it.</p>
+<p><strong>Interactive and real-time-ish workloads.</strong> Audio processing, game servers or a desktop-like container are a good match for schedulers such as <code>scx_lavd</code>, which was designed around interactivity. Its sub-scheduler fork, <code>scx_mavd</code>, is exactly the kind of child that could own a single container&rsquo;s slice.</p>
+<p><strong>Noisy neighbours on a shared host.</strong> The parent decides which CPUs each child can use and whether it can preempt others. That gives you a scheduler-level boundary between tenants, enforced by the kernel, on top of the usual cgroup limits.</p>
+<p>And because all of this is driven by cgroups, it maps naturally onto concepts Podman users already have: slices, <code>--cgroup-parent</code>, pods, and Quadlet units with <code>Slice=</code>.</p>
+<h2 id="whats-still-missing">
+  What&rsquo;s still missing
+  <a class="heading-link" href="#whats-still-missing">
+    <i class="fa-solid fa-link" aria-hidden="true" title="Link to heading"></i>
+    <span class="sr-only">Link to heading</span>
+  </a>
+</h2>
+<p>This is early work, and I want to be honest about the gaps:</p>
+<ul>
+<li><strong>Few schedulers support it.</strong> On 7.3, <code>scx_qmap</code> is the only option, and it&rsquo;s a demo. Real parent/child pairs (for example <code>scx_nitosis</code> with <code>scx_mavd</code> children) depend on 7.4, and I haven&rsquo;t tested any combination of two different schedulers yet.</li>
+<li><strong>The scheduler lifecycle is manual.</strong> Someone has to start the child before the container and keep it running, which is what the rootful proposal above would solve. Having crun start schedulers directly doesn&rsquo;t fit well: a scheduler is a long-running privileged program, and crun exits once the container starts.</li>
+<li><strong>Visibility.</strong> Once a container can run on its own scheduler, <code>podman inspect</code>, <code>ps</code> and <code>info</code> should be able to tell you <em>which</em> one, including the cgroup it&rsquo;s attached to. That&rsquo;s the next thing I&rsquo;d like to work on.</li>
+</ul>
+<h2 id="wrapping-up">
+  Wrapping up
+  <a class="heading-link" href="#wrapping-up">
+    <i class="fa-solid fa-link" aria-hidden="true" title="Link to heading"></i>
+    <span class="sr-only">Link to heading</span>
+  </a>
+</h2>
+<p>What started as one sentence in a Phoronix article ended up as a small but useful change: with <code>--cgroup-parent</code> and the new <code>--sched-policy=ext</code>, a Podman container can be handed to a sched_ext scheduler dedicated to it. The kernel does the hard work, crun sets the policy, and Podman just needs to put the right values in the right place.</p>
+<p>The ecosystem is young, and Linux 7.4 should be where it gets interesting, as more schedulers learn to be parents and children. If you&rsquo;re working on a sched_ext scheduler and want to try it as a child under Podman, or if you have ideas about how Podman should expose this, I&rsquo;d love to hear from you.</p>
+<p>Thanks to <a href="https://github.com/giuseppe"  class="external-link" target="_blank" rel="noopener">Giuseppe Scrivano</a> for helping me with the analysis and for the crun side of the work, and to <a href="https://github.com/dottorblaster"  class="external-link" target="_blank" rel="noopener">Alessio Biancalana</a> for getting me interested in sched_ext in the first place.</p>
+<p>I also want to thank two people I haven&rsquo;t had the chance to talk to, but whose work made all of this possible: <a href="https://github.com/arighi"  class="external-link" target="_blank" rel="noopener">Andrea Righi</a>, for his work on the <a href="https://github.com/sched-ext/scx/tree/main"  class="external-link" target="_blank" rel="noopener">sched-ext/scx</a> schedulers, and <a href="https://github.com/htejun"  class="external-link" target="_blank" rel="noopener">Tejun Heo</a>, for the sub-scheduler feature itself.</p>
+
+      </div>
+
+
+      <footer>
+        
+
+
+        <div id="disqus_thread"></div>
+<script>
+  window.disqus_config = function () {
+    
+    
+    
+    };
+    (function() {
+        if (["localhost", "127.0.0.1"].indexOf(window.location.hostname) != -1) {
+            document.getElementById('disqus_thread').innerHTML = 'Disqus comments not available by default when the website is previewed locally.';
+            return;
+        }
+        var d = document, s = d.createElement('script'); s.async = true;
+        s.src = '//' + "alegrey91" + '.disqus.com/embed.js';
+        s.setAttribute('data-timestamp', +new Date());
+        (d.head || d.body).appendChild(s);
+    })();
+    
+    document.addEventListener('themeChanged', function (e) { 
+        if (document.readyState == 'complete') {
+          DISQUS.reset({ reload: true, config: disqus_config });
+        }
+    });
+</script>
+        
+        
+        
+        
+        
+        
+      </footer>
+    </article>
+
+    
+  </section>
+
+    </div>
+
+    <footer class="footer">
+  <section class="container">
+    ©
+    
+      2019 -
+    
+    2026
+     Alessio Greggi 
+    ·
+    
+    Powered by <a href="https://gohugo.io/" target="_blank" rel="noopener">Hugo</a> & <a href="https://github.com/luizdepra/hugo-coder/" target="_blank" rel="noopener">Coder</a>.
+    
+  </section>
+</footer>
+
+  </main>
+
+  
+
+  
+  
+  <script src="/js/coder.js"></script>
+  
+
+  
+
+  
+
+
+  
+
+  
+
+  
+
+  
+
+  
+
+  
+
+  
+
+  
+
+  
+
+  
+
+  
+
+  
+
+  
+
+  
+
+  
+
+  
+
+  
+</body>
+</html>
